@@ -1,0 +1,10 @@
+# PlatformIO
+.pio/
+.vscode/
+
+# Secretos: NO se suben
+firmware/maestro/include/credenciales.h
+
+# Base de datos local y dependencias
+*.db
+node_modules/

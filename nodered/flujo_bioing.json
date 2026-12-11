@@ -1,0 +1,586 @@
+[
+  {
+    "id": "tab_bioing",
+    "type": "tab",
+    "label": "Bioing",
+    "disabled": false,
+    "info": ""
+  },
+  {
+    "id": "broker1",
+    "type": "mqtt-broker",
+    "name": "Mosquitto local",
+    "broker": "localhost",
+    "port": "1883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthPayload": "",
+    "birthMsg": {},
+    "closeTopic": "",
+    "closeQos": "0",
+    "closePayload": "",
+    "closeMsg": {},
+    "willTopic": "",
+    "willQos": "0",
+    "willPayload": "",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "db1",
+    "type": "sqlitedb",
+    "db": "C:\\Users\\HP\\bioing.db",
+    "mode": "RWC"
+  },
+  {
+    "id": "ui_base_b",
+    "type": "ui-base",
+    "name": "Bioing",
+    "path": "/bioing",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-notification",
+      "ui-control"
+    ],
+    "showPathInSidebar": false,
+    "showPageTitle": true,
+    "navigationStyle": "default",
+    "titleBarStyle": "default"
+  },
+  {
+    "id": "ui_theme_b",
+    "type": "ui-theme",
+    "name": "Tema Bioing",
+    "colors": {
+      "surface": "#ffffff",
+      "primary": "#0094CE",
+      "bgPage": "#eeeeee",
+      "groupBg": "#ffffff",
+      "groupOutline": "#cccccc"
+    },
+    "sizes": {
+      "density": "default",
+      "pagePadding": "12px",
+      "groupGap": "12px",
+      "groupBorderRadius": "4px",
+      "widgetGap": "12px"
+    }
+  },
+  {
+    "id": "ui_page_b",
+    "type": "ui-page",
+    "name": "Monitor",
+    "ui": "ui_base_b",
+    "path": "/monitor",
+    "icon": "home",
+    "layout": "grid",
+    "theme": "ui_theme_b",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": "0",
+        "cols": "3"
+      },
+      {
+        "name": "Tablet",
+        "px": "576",
+        "cols": "6"
+      },
+      {
+        "name": "Small Desktop",
+        "px": "768",
+        "cols": "9"
+      },
+      {
+        "name": "Desktop",
+        "px": "1024",
+        "cols": "12"
+      }
+    ],
+    "order": 1,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "ui_g_signos",
+    "type": "ui-group",
+    "name": "Signos vitales",
+    "page": "ui_page_b",
+    "width": "12",
+    "height": "1",
+    "order": 1,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "ui_g_hist",
+    "type": "ui-group",
+    "name": "Histórico (desde la BD)",
+    "page": "ui_page_b",
+    "width": "12",
+    "height": "1",
+    "order": 2,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "mqtt_in",
+    "type": "mqtt in",
+    "z": "tab_bioing",
+    "name": "bioing/#",
+    "topic": "bioing/#",
+    "qos": "1",
+    "datatype": "auto-detect",
+    "broker": "broker1",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 130,
+    "y": 220,
+    "wires": [
+      [
+        "fn_main"
+      ]
+    ]
+  },
+  {
+    "id": "fn_main",
+    "type": "function",
+    "z": "tab_bioing",
+    "name": "Clasificar y armar INSERT",
+    "func": "// Clasifica cada mensaje MQTT y lo manda a BD, gauges, graficas y alertas\nconst d = msg.payload;\nif (!d || typeof d !== \"object\" || typeof d.valor !== \"number\") return null;\n\nconst ts = d.ts > 0 ? d.ts : Math.floor(Date.now() / 1000);\nconst v = String(d.var).replace(/'/g, \"''\");\nconst u = String(d.unidad || \"\").replace(/'/g, \"''\");\n\nconst out = [null, null, null, null, null, null, null];\n\n// 0: INSERT a SQLite\nout[0] = {\n  topic: \"INSERT INTO lecturas (timestamp, nodo, variable, valor, unidad) VALUES (\"\n    + ts + \", \" + d.nodo + \", '\" + v + \"', \" + d.valor + \", '\" + u + \"')\",\n  payload: []\n};\n\n// Alerta con limite de 1 por minuto por tipo\nfunction alerta(tipo, texto) {\n  const k = \"ultima_alerta_\" + tipo;\n  const ahora = Date.now();\n  if (ahora - (flow.get(k) || 0) < 60000) return null;\n  flow.set(k, ahora);\n  return { topic: tipo, payload: texto };\n}\n\nif (d.nodo === 2 && d.var === \"temperatura\") {\n  out[1] = { payload: d.valor };                       // gauge temperatura\n  out[4] = { topic: \"Objeto\", payload: d.valor };      // grafica temperatura\n  if (d.valor > 38) out[6] = alerta(\"temp\", \"ALERTA: temperatura alta \" + d.valor + \" °C\");\n} else if (d.nodo === 2 && d.var === \"ambiente\") {\n  out[4] = { topic: \"Ambiente\", payload: d.valor };\n} else if (d.nodo === 1 && d.var === \"pulso\") {\n  out[2] = { payload: d.valor };                       // gauge pulso optico\n  out[5] = { topic: \"Pulso óptico\", payload: d.valor };\n} else if (d.nodo === 1 && d.var === \"bpm\") {\n  out[3] = { payload: d.valor };                       // gauge BPM ECG\n  out[5] = { topic: \"ECG\", payload: d.valor };\n  if (d.valor < 50 || d.valor > 120) out[6] = alerta(\"bpm\", \"ALERTA: BPM fuera de rango \" + d.valor + \" lpm\");\n}\nreturn out;",
+    "outputs": 7,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 370,
+    "y": 220,
+    "wires": [
+      [
+        "sql_ins"
+      ],
+      [
+        "g_temp"
+      ],
+      [
+        "g_pulso"
+      ],
+      [
+        "g_bpm"
+      ],
+      [
+        "chart_temp"
+      ],
+      [
+        "chart_hr"
+      ],
+      [
+        "dbg_alert"
+      ]
+    ]
+  },
+  {
+    "id": "sql_ins",
+    "type": "sqlite",
+    "z": "tab_bioing",
+    "mydb": "db1",
+    "sqlquery": "msg.topic",
+    "sql": "",
+    "name": "INSERT lecturas",
+    "x": 640,
+    "y": 60,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "g_temp",
+    "type": "ui-gauge",
+    "z": "tab_bioing",
+    "name": "Temperatura",
+    "group": "ui_g_signos",
+    "order": 1,
+    "width": 4,
+    "height": 4,
+    "gtype": "gauge-half",
+    "gstyle": "needle",
+    "title": "Temperatura",
+    "units": "°C",
+    "icon": "",
+    "prefix": "",
+    "suffix": "",
+    "segments": [
+      {
+        "from": "30",
+        "color": "#5cd65c"
+      },
+      {
+        "from": "37.5",
+        "color": "#ffc800"
+      },
+      {
+        "from": "38",
+        "color": "#ea5353"
+      }
+    ],
+    "min": 30,
+    "max": 42,
+    "sizeThickness": 16,
+    "sizeGap": 4,
+    "sizeKeyThickness": 8,
+    "styleRounded": true,
+    "styleGlow": false,
+    "className": "",
+    "x": 760,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "g_pulso",
+    "type": "ui-gauge",
+    "z": "tab_bioing",
+    "name": "Pulso óptico",
+    "group": "ui_g_signos",
+    "order": 2,
+    "width": 4,
+    "height": 4,
+    "gtype": "gauge-half",
+    "gstyle": "needle",
+    "title": "Pulso óptico",
+    "units": "lpm",
+    "icon": "",
+    "prefix": "",
+    "suffix": "",
+    "segments": [
+      {
+        "from": "40",
+        "color": "#ffc800"
+      },
+      {
+        "from": "50",
+        "color": "#5cd65c"
+      },
+      {
+        "from": "120",
+        "color": "#ea5353"
+      }
+    ],
+    "min": 40,
+    "max": 180,
+    "sizeThickness": 16,
+    "sizeGap": 4,
+    "sizeKeyThickness": 8,
+    "styleRounded": true,
+    "styleGlow": false,
+    "className": "",
+    "x": 760,
+    "y": 170,
+    "wires": []
+  },
+  {
+    "id": "g_bpm",
+    "type": "ui-gauge",
+    "z": "tab_bioing",
+    "name": "BPM (ECG)",
+    "group": "ui_g_signos",
+    "order": 3,
+    "width": 4,
+    "height": 4,
+    "gtype": "gauge-half",
+    "gstyle": "needle",
+    "title": "BPM (ECG)",
+    "units": "lpm",
+    "icon": "",
+    "prefix": "",
+    "suffix": "",
+    "segments": [
+      {
+        "from": "40",
+        "color": "#ffc800"
+      },
+      {
+        "from": "50",
+        "color": "#5cd65c"
+      },
+      {
+        "from": "120",
+        "color": "#ea5353"
+      }
+    ],
+    "min": 40,
+    "max": 180,
+    "sizeThickness": 16,
+    "sizeGap": 4,
+    "sizeKeyThickness": 8,
+    "styleRounded": true,
+    "styleGlow": false,
+    "className": "",
+    "x": 760,
+    "y": 220,
+    "wires": []
+  },
+  {
+    "id": "chart_temp",
+    "type": "ui-chart",
+    "z": "tab_bioing",
+    "group": "ui_g_signos",
+    "name": "Temperatura en vivo",
+    "label": "Temperatura en vivo",
+    "order": 4,
+    "chartType": "line",
+    "category": "topic",
+    "categoryType": "msg",
+    "xAxisLabel": "",
+    "xAxisProperty": "",
+    "xAxisPropertyType": "timestamp",
+    "xAxisType": "time",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "xmin": "",
+    "xmax": "",
+    "yAxisLabel": "°C",
+    "yAxisProperty": "payload",
+    "yAxisPropertyType": "msg",
+    "ymin": "15",
+    "ymax": "42",
+    "bins": 10,
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 2,
+    "showLegend": true,
+    "removeOlder": 10,
+    "removeOlderUnit": "60",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0095ff",
+      "#ff7f0e",
+      "#2ca02c",
+      "#d62728"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 6,
+    "height": 5,
+    "className": "",
+    "interpolation": "linear",
+    "x": 760,
+    "y": 270,
+    "wires": []
+  },
+  {
+    "id": "chart_hr",
+    "type": "ui-chart",
+    "z": "tab_bioing",
+    "group": "ui_g_signos",
+    "name": "Pulso / BPM en vivo",
+    "label": "Pulso / BPM en vivo",
+    "order": 5,
+    "chartType": "line",
+    "category": "topic",
+    "categoryType": "msg",
+    "xAxisLabel": "",
+    "xAxisProperty": "",
+    "xAxisPropertyType": "timestamp",
+    "xAxisType": "time",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "xmin": "",
+    "xmax": "",
+    "yAxisLabel": "lpm",
+    "yAxisProperty": "payload",
+    "yAxisPropertyType": "msg",
+    "ymin": "40",
+    "ymax": "180",
+    "bins": 10,
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 2,
+    "showLegend": true,
+    "removeOlder": 10,
+    "removeOlderUnit": "60",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0095ff",
+      "#ff7f0e",
+      "#2ca02c",
+      "#d62728"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 6,
+    "height": 5,
+    "className": "",
+    "interpolation": "linear",
+    "x": 760,
+    "y": 320,
+    "wires": []
+  },
+  {
+    "id": "dbg_alert",
+    "type": "debug",
+    "z": "tab_bioing",
+    "name": "Alerta (aquí va Telegram)",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 780,
+    "y": 380,
+    "wires": []
+  },
+  {
+    "id": "inj_init",
+    "type": "inject",
+    "z": "tab_bioing",
+    "name": "Crear tabla al iniciar",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "2",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 150,
+    "y": 420,
+    "wires": [
+      [
+        "sql_create"
+      ]
+    ]
+  },
+  {
+    "id": "sql_create",
+    "type": "sqlite",
+    "z": "tab_bioing",
+    "mydb": "db1",
+    "sqlquery": "fixed",
+    "sql": "CREATE TABLE IF NOT EXISTS lecturas (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp INTEGER NOT NULL, nodo INTEGER NOT NULL, variable TEXT NOT NULL, valor REAL NOT NULL, unidad TEXT);",
+    "name": "CREATE TABLE",
+    "x": 380,
+    "y": 420,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "btn_hist",
+    "type": "ui-button",
+    "z": "tab_bioing",
+    "group": "ui_g_hist",
+    "name": "",
+    "label": "Cargar histórico",
+    "order": 1,
+    "width": 3,
+    "height": 1,
+    "emulateClick": false,
+    "tooltip": "",
+    "color": "",
+    "bgcolor": "",
+    "className": "",
+    "icon": "",
+    "iconPosition": "left",
+    "payload": "",
+    "payloadType": "str",
+    "topic": "topic",
+    "topicType": "msg",
+    "buttonColor": "",
+    "textColor": "",
+    "iconColor": "",
+    "enableClick": true,
+    "enablePointerdown": false,
+    "pointerdownPayload": "",
+    "pointerdownPayloadType": "str",
+    "enablePointerup": false,
+    "pointerupPayload": "",
+    "pointerupPayloadType": "str",
+    "x": 150,
+    "y": 500,
+    "wires": [
+      [
+        "sql_sel"
+      ]
+    ]
+  },
+  {
+    "id": "sql_sel",
+    "type": "sqlite",
+    "z": "tab_bioing",
+    "mydb": "db1",
+    "sqlquery": "fixed",
+    "sql": "SELECT datetime(timestamp,'unixepoch','localtime') AS fecha, nodo, variable, valor, unidad FROM lecturas ORDER BY id DESC LIMIT 50;",
+    "name": "SELECT últimas 50",
+    "x": 390,
+    "y": 500,
+    "wires": [
+      [
+        "tbl_hist"
+      ]
+    ]
+  },
+  {
+    "id": "tbl_hist",
+    "type": "ui-table",
+    "z": "tab_bioing",
+    "group": "ui_g_hist",
+    "name": "Histórico",
+    "label": "text",
+    "order": 2,
+    "width": 12,
+    "height": 8,
+    "maxrows": "50",
+    "passthru": false,
+    "autocols": true,
+    "showSearch": true,
+    "deselect": true,
+    "selectionType": "none",
+    "columns": [],
+    "mobileBreakpoint": "sm",
+    "mobileBreakpointType": "defaults",
+    "action": "replace",
+    "className": "",
+    "x": 620,
+    "y": 500,
+    "wires": []
+  }
+]

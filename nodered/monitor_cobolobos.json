@@ -1,0 +1,88 @@
+[
+  {
+    "id": "tab_cobo",
+    "type": "tab",
+    "label": "Monitor COBOLOBOS",
+    "disabled": false,
+    "info": ""
+  },
+  {
+    "id": "ui_g_cobo",
+    "type": "ui-group",
+    "name": "Monitor COBOLOBOS",
+    "page": "ui_page_b",
+    "width": "12",
+    "height": "1",
+    "order": 0,
+    "showTitle": false,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "mqtt_in_cobo",
+    "type": "mqtt in",
+    "z": "tab_cobo",
+    "name": "bioing/# (monitor)",
+    "topic": "bioing/#",
+    "qos": "0",
+    "datatype": "auto-detect",
+    "broker": "broker1",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 150,
+    "y": 120,
+    "wires": [
+      [
+        "fn_cobo"
+      ]
+    ]
+  },
+  {
+    "id": "fn_cobo",
+    "type": "function",
+    "z": "tab_cobo",
+    "name": "Preparar monitor",
+    "func": "// Prepara lo que necesita el monitor tipo hospital (no toca la base de datos)\nconst d = msg.payload;\nif (!d || typeof d !== \"object\") return null;\n\n// Ondas: ECG y pulso optico (PPG)\nif ((d.var === \"ecg\" || d.var === \"ppg\") && Array.isArray(d.m)) {\n  return { topic: d.var, payload: { m: d.m, fs: d.fs || 125, ok: d.ok === 1 } };\n}\nif (d.nodo === 1 && d.var === \"bpm\")         return { topic: \"bpm\",   payload: d.valor };\nif (d.nodo === 1 && d.var === \"pulso\")       return { topic: \"pulso\", payload: d.valor };\nif (d.nodo === 2 && d.var === \"temperatura\") return { topic: \"temp\",  payload: d.valor };\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 120,
+    "wires": [
+      [
+        "tpl_cobo"
+      ]
+    ]
+  },
+  {
+    "id": "tpl_cobo",
+    "type": "ui-template",
+    "z": "tab_cobo",
+    "group": "ui_g_cobo",
+    "page": "",
+    "ui": "",
+    "name": "Monitor COBOLOBOS",
+    "order": 1,
+    "width": "12",
+    "height": "0",
+    "head": "",
+    "format": "<template>\n  <div class=\"cb-mon\">\n    <div class=\"cb-ondas\">\n      <div class=\"cb-wave cb-w1\">\n        <canvas ref=\"cvEcg\"></canvas>\n        <div class=\"cb-aviso\" v-if=\"avisoEcg\">{{ avisoEcg }}</div>\n        <div class=\"cb-deriv cb-gv\">ECG · II</div>\n      </div>\n      <div class=\"cb-wave cb-w2\">\n        <canvas ref=\"cvPpg\"></canvas>\n        <div class=\"cb-aviso\" v-if=\"avisoPpg\">{{ avisoPpg }}</div>\n        <div class=\"cb-deriv cb-cy\">PULSO ÓPTICO · PLETH</div>\n      </div>\n    </div>\n    <div class=\"cb-side\">\n      <div class=\"cb-logo\">🐺 COBOLOBOS</div>\n      <div class=\"cb-blk cb-gv\"><div class=\"cb-lab\">FC (ECG)</div><div class=\"cb-big\">{{ hr }}</div><div class=\"cb-u\">lpm</div></div>\n      <div class=\"cb-blk cb-cy\"><div class=\"cb-lab\">PULSO ÓPTICO</div><div class=\"cb-big\">{{ pulso }}</div><div class=\"cb-u\">lpm</div></div>\n      <div class=\"cb-blk cb-am\"><div class=\"cb-lab\">TEMP</div><div class=\"cb-big\">{{ temp }}</div><div class=\"cb-u\">°C</div></div>\n    </div>\n  </div>\n</template>\n\n<script>\nexport default {\n  data() {\n    return { hr: '--', pulso: '--', temp: '--', avisoEcg: 'SIN SEÑAL', avisoPpg: 'SIN SEÑAL' }\n  },\n  mounted() {\n    // ---- Una \"onda\" = un canvas que se dibuja de lado como monitor de hospital ----\n    const crearOnda = (cv, color) => {\n      const ctx = cv.getContext('2d')\n      const S = { q: [], fs: 125, playing: false, acc: 0, x: 0, px: null, py: null,\n                  win: [], lo: 0, hi: 4095, cnt: 0, ok: false, t: 0 }\n      const limpiar = () => {\n        ctx.fillStyle = '#000'\n        ctx.fillRect(0, 0, cv.width, cv.height)\n        S.x = 0; S.px = null; S.py = null\n      }\n      const ajustar = () => {\n        const r = cv.parentElement.getBoundingClientRect()\n        cv.width = Math.max(200, Math.floor(r.width))\n        cv.height = Math.max(100, Math.floor(r.height))\n        limpiar()\n      }\n      const pushSample = (v) => {\n        const W = cv.width, H = cv.height\n        const gap = 24\n        const pps = W / (6 * S.fs)            // barrido de ~6 s\n        let y\n        if (v === null) {\n          y = H / 2\n        } else {\n          S.win.push(v)\n          if (S.win.length > S.fs * 3) S.win.shift()\n          if (++S.cnt % 25 === 0 || S.win.length === 1) {     // autoescala suave\n            let mn = Math.min(...S.win), mx = Math.max(...S.win)\n            if (mx - mn < 60) { const c = (mx + mn) / 2; mn = c - 30; mx = c + 30 }\n            const pad = (mx - mn) * 0.15\n            mn -= pad; mx += pad\n            if (S.win.length === 1) { S.lo = mn; S.hi = mx }\n            S.lo += (mn - S.lo) * 0.3\n            S.hi += (mx - S.hi) * 0.3\n          }\n          y = H - ((v - S.lo) / (S.hi - S.lo)) * H\n          y = Math.max(2, Math.min(H - 2, y))\n        }\n        if (S.x >= W) { S.x = 0; S.px = null }\n        const x = S.x + pps\n        ctx.fillStyle = '#000'\n        ctx.fillRect(S.x + 1, 0, pps + gap, H)\n        if (S.x + gap + pps > W) ctx.fillRect(0, 0, S.x + gap + pps - W, H)\n        if (S.px !== null) {\n          ctx.strokeStyle = (v === null) ? '#666' : color\n          ctx.lineWidth = 2\n          ctx.lineJoin = 'round'\n          ctx.beginPath()\n          ctx.moveTo(S.px, S.py)\n          ctx.lineTo(x, y)\n          ctx.stroke()\n        }\n        S.px = x; S.py = y; S.x = x\n      }\n      const avanzar = (dt) => {\n        if (!S.playing) {\n          if (S.q.length >= S.fs * 0.4) S.playing = true   // colchon de ~0.4 s\n          else return\n        }\n        if (S.q.length > S.fs * 1.2) S.q.splice(0, S.q.length - Math.floor(S.fs * 0.6))\n        S.acc += dt * S.fs\n        let n = Math.floor(S.acc)\n        S.acc -= n\n        while (n-- > 0 && S.q.length) pushSample(S.q.shift())\n        if (!S.q.length) { S.playing = false; S.acc = 0 }\n      }\n      ajustar()\n      return { S, ajustar, avanzar }\n    }\n\n    const ecg = crearOnda(this.$refs.cvEcg, '#33ff66')\n    const ppg = crearOnda(this.$refs.cvPpg, '#35d0ff')\n    this._ondas = [ecg, ppg]\n    this._ro = new ResizeObserver(() => { ecg.ajustar(); ppg.ajustar() })\n    this._ro.observe(this.$refs.cvEcg.parentElement)\n    this._ro.observe(this.$refs.cvPpg.parentElement)\n\n    const T = { hr: 0, pulso: 0, temp: 0 }\n    let tPrev = 0\n    const loop = (t) => {\n      this._raf = requestAnimationFrame(loop)\n      const dt = tPrev ? Math.min((t - tPrev) / 1000, 0.25) : 0\n      tPrev = t\n      ecg.avanzar(dt)\n      ppg.avanzar(dt)\n    }\n    this._raf = requestAnimationFrame(loop)\n\n    this._evento = 'msg-input:' + this.id\n    this.$socket.on(this._evento, (msg) => {\n      const t = msg.topic, p = msg.payload\n      const ahora = Date.now()\n      if ((t === 'ecg' || t === 'ppg') && p && Array.isArray(p.m)) {\n        const o = (t === 'ecg') ? ecg : ppg\n        o.S.fs = p.fs || 125\n        o.S.ok = !!p.ok\n        o.S.t = ahora\n        for (const v of p.m) o.S.q.push(o.S.ok ? v : null)\n      } else if (t === 'bpm')   { this.hr = Math.round(p);          T.hr = ahora }\n      else if (t === 'pulso')   { this.pulso = Math.round(p);       T.pulso = ahora }\n      else if (t === 'temp')    { this.temp = Number(p).toFixed(1); T.temp = ahora }\n    })\n\n    this._timer = setInterval(() => {\n      const ahora = Date.now()\n      if (ahora - ecg.S.t > 2000) this.avisoEcg = 'SIN SEÑAL'\n      else if (!ecg.S.ok) this.avisoEcg = 'ELECTRODOS SUELTOS'\n      else this.avisoEcg = ''\n      this.avisoPpg = (ahora - ppg.S.t > 2000) ? 'SIN SEÑAL' : ''\n      if (ahora - T.hr > 5000) this.hr = '--'\n      if (ahora - T.pulso > 5000) this.pulso = '--'\n      if (ahora - T.temp > 5000) this.temp = '--'\n    }, 500)\n  },\n  beforeUnmount() {\n    cancelAnimationFrame(this._raf)\n    clearInterval(this._timer)\n    if (this._ro) this._ro.disconnect()\n    if (this.$socket && this._evento) this.$socket.off(this._evento)\n  }\n}\n</script>\n\n<style>\n/* ===== Monitor ===== */\n.cb-mon { display: flex; background: #000; height: 440px; border-radius: 8px; overflow: hidden;\n          border: 1px solid #2a2f4a; font-family: Consolas, 'Courier New', monospace; }\n.cb-mon .cb-ondas { flex: 1; display: flex; flex-direction: column; }\n.cb-mon .cb-wave { position: relative; flex: 1; }\n.cb-mon .cb-w1 { border-bottom: 1px solid #1c2038; }\n.cb-mon canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }\n.cb-mon .cb-aviso { position: absolute; top: 10px; left: 14px; color: #ffd23f; font-weight: 700;\n                    font-size: 17px; animation: cb-blink 1s steps(2) infinite; }\n.cb-mon .cb-deriv { position: absolute; bottom: 6px; left: 14px; font-size: 12px; opacity: .85; }\n.cb-mon .cb-side { width: 220px; display: flex; flex-direction: column; border-left: 1px solid #1c2038; }\n.cb-mon .cb-logo { padding: 10px 14px; font-weight: 800; letter-spacing: 2px; font-size: 16px; color: #fff;\n                   background: linear-gradient(90deg, #6d28d9, #0ea5e9); text-align: center; }\n.cb-mon .cb-blk { flex: 1; padding: 6px 16px; display: flex; flex-direction: column; justify-content: center;\n                  border-bottom: 1px solid #1c2038; }\n.cb-mon .cb-blk:last-child { border-bottom: none; }\n.cb-mon .cb-lab { font-size: 12px; opacity: .85; }\n.cb-mon .cb-big { font-size: 56px; font-weight: 700; line-height: 1.05; }\n.cb-mon .cb-u { font-size: 13px; opacity: .7; }\n.cb-mon .cb-gv { color: #33ff66; }\n.cb-mon .cb-cy { color: #35d0ff; }\n.cb-mon .cb-am { color: #ffd23f; }\n@keyframes cb-blink { 50% { opacity: .2; } }\n\n/* ===== Tono de toda la pagina (oscuro, morado/azul) ===== */\n.v-application, .v-application .v-main, .nrdb-ui-page, .nrdb-ng-page { background: #0b0e1a !important; }\n.v-application .v-app-bar, .v-application .v-toolbar { background: #151a33 !important; color: #e8eaf6 !important; }\n.v-application .v-navigation-drawer { background: #11152b !important; color: #e8eaf6 !important; }\n.nrdb-ui-group, .nrdb-ui-group .v-card, .nrdb-ui-group .v-table, .nrdb-ui-group .v-data-table {\n  background: #121732 !important; color: #e8eaf6 !important; border-color: #2a2f4a !important; }\n.nrdb-ui-group svg text { fill: #e8eaf6 !important; }\n.nrdb-ui-group .v-btn { background: #6d28d9 !important; color: #fff !important; }\n</style>\n",
+    "storeOutMessages": true,
+    "passthru": true,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 640,
+    "y": 120,
+    "wires": [
+      []
+    ]
+  }
+]
