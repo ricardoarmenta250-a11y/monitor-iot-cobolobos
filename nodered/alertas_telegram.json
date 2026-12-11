@@ -1,0 +1,125 @@
+[
+  {
+    "id": "tab_tg",
+    "type": "tab",
+    "label": "Alertas Telegram",
+    "disabled": false,
+    "info": "Alertas por Telegram. Al importar, abre los nodos 'telegram receiver' y 'telegram sender' y elige el Bot que ya creaste (no pegues el token otra vez)."
+  },
+  {
+    "id": "mqtt_in_tg",
+    "type": "mqtt in",
+    "z": "tab_tg",
+    "name": "bioing/# (alertas)",
+    "topic": "bioing/#",
+    "qos": "0",
+    "datatype": "auto-detect",
+    "broker": "broker1",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 150,
+    "y": 100,
+    "wires": [
+      [
+        "fn_alert_tg"
+      ]
+    ]
+  },
+  {
+    "id": "inj_tg",
+    "type": "inject",
+    "z": "tab_tg",
+    "name": "Probar Telegram",
+    "props": [
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "prueba",
+    "x": 150,
+    "y": 160,
+    "wires": [
+      [
+        "fn_alert_tg"
+      ]
+    ]
+  },
+  {
+    "id": "fn_alert_tg",
+    "type": "function",
+    "z": "tab_tg",
+    "name": "Revisar alertas",
+    "func": "// Alertas -> Telegram (maximo 1 por minuto por tipo)\nconst CHAT_ID = 0;   // <-- PON AQUI TU CHAT ID (el numero que te manda el bot)\n\nif (!CHAT_ID) { node.warn(\"Falta poner el CHAT_ID dentro de esta funcion\"); return null; }\n\n// Mensaje de prueba (boton del inject)\nif (msg.topic === \"prueba\") {\n  return { payload: { chatId: CHAT_ID, type: \"message\",\n                      content: \"✅ Prueba: el monitor COBOLOBOS ya puede mandarte alertas\" } };\n}\n\nfunction enviar(tipo, texto) {\n  const k = \"ult_alerta_\" + tipo;\n  const ahora = Date.now();\n  if (ahora - (flow.get(k) || 0) < 60000) return null;\n  flow.set(k, ahora);\n  return { payload: { chatId: CHAT_ID, type: \"message\", content: texto } };\n}\n\nconst d = msg.payload;\nif (!d || typeof d !== \"object\" || typeof d.valor !== \"number\") return null;\n\n// Temperatura alta (> 38 °C)\nif (d.nodo === 2 && d.var === \"temperatura\" && d.valor > 38) {\n  return enviar(\"temp\", \"🚨 Temperatura alta: \" + d.valor + \" °C\");\n}\n// BPM fuera de 50-120 (un 0 significa \"sin latidos detectados\", no es alerta)\nif (d.nodo === 1 && d.var === \"bpm\" && d.valor > 0 && (d.valor < 50 || d.valor > 120)) {\n  return enviar(\"bpm\", \"🚨 BPM fuera de rango: \" + d.valor + \" lpm\");\n}\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 120,
+    "wires": [
+      [
+        "tg_send"
+      ]
+    ]
+  },
+  {
+    "id": "tg_recv",
+    "type": "telegram receiver",
+    "z": "tab_tg",
+    "name": "Escríbele 'hola' al bot",
+    "bot": "",
+    "saveDataDir": "",
+    "filterCommands": false,
+    "x": 170,
+    "y": 260,
+    "wires": [
+      [
+        "fn_id_tg"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "fn_id_tg",
+    "type": "function",
+    "z": "tab_tg",
+    "name": "Contestar chat ID",
+    "func": "// Responde con el chat ID de quien le escribe al bot\nconst id = msg.payload && msg.payload.chatId;\nif (!id) return null;\nreturn { payload: { chatId: id, type: \"message\",\n                    content: \"Tu chat ID es: \" + id + \"\\nPégalo en la función 'Revisar alertas' de Node-RED.\" } };",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 400,
+    "y": 260,
+    "wires": [
+      [
+        "tg_send"
+      ]
+    ]
+  },
+  {
+    "id": "tg_send",
+    "type": "telegram sender",
+    "z": "tab_tg",
+    "name": "Enviar a Telegram",
+    "bot": "",
+    "haserroroutput": false,
+    "outputs": 1,
+    "x": 660,
+    "y": 190,
+    "wires": [
+      []
+    ]
+  }
+]
